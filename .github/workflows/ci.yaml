@@ -124,41 +124,51 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_BEFORE: ${{ github.event.before }}
           COMMIT_SHA: ${{ github.sha }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # For pushes, check changed files in the push commit range
           if [ "$EVENT_NAME" = "push" ]; then
             if [ -z "$EVENT_BEFORE" ] || [ "$EVENT_BEFORE" = "0000000000000000000000000000000000000000" ]; then
-              CHANGED=$(git diff-tree --no-commit-id --name-only -r "$COMMIT_SHA" || true)
+              if ! CHANGED=$(git diff-tree --no-commit-id --name-only -r "$COMMIT_SHA" --); then
+                echo "::warning::Failed to determine changed files for push; running security audit"
+                echo "changed=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            elif ! git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+              echo "::warning::Previous commit not found locally; running security audit"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
             else
-              CHANGED=$(git diff --name-only "$EVENT_BEFORE"..."$COMMIT_SHA" || true)
+              if ! CHANGED=$(git diff --name-only "${EVENT_BEFORE}...${COMMIT_SHA}" --); then
+                echo "::warning::Failed to determine changed files for push; running security audit"
+                echo "changed=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
             fi
-            echo "Changed files:"
-            echo "$CHANGED"
-            if echo "$CHANGED" | grep -qE '(^|/)(Cargo\.toml|Cargo\.lock)$'; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$PR_BASE_SHA" ] || [ -z "$PR_HEAD_SHA" ]; then
+              echo "::warning::Missing PR base/head SHA; running security audit"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
+            if ! CHANGED=$(git diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}" --); then
+              echo "::warning::Failed to determine changed files for pull request; running security audit"
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "::warning::Unsupported event '$EVENT_NAME'; running security audit"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # For pull requests, compare base...head
-          BASE="$PR_BASE_REF"
-          HEAD="$PR_HEAD_REF"
-
-          # Ensure base ref is available locally
-          git fetch origin "$BASE" --depth=1 || true
-
-          CHANGED=$(git diff --name-only "origin/$BASE"..."$HEAD" || true)
           echo "Changed files:"
           echo "$CHANGED"
 
-          if echo "$CHANGED" | grep -qE '(^|/)(Cargo\.toml|Cargo\.lock)$'; then
-            echo "changed=true" >> $GITHUB_OUTPUT
+          if printf '%s\n' "$CHANGED" | grep -qE '(^|/)(Cargo\.toml|Cargo\.lock)$'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run security audit
