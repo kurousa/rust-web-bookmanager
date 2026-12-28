@@ -120,13 +120,19 @@ jobs:
 
       - name: Check whether Cargo files changed (skip on PRs without Cargo changes)
         id: cargo_changed
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          COMMIT_SHA: ${{ github.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           # For pushes, check changed files in the push commit range
-          if [ "${{ github.event_name }}" = "push" ]; then
-            if [ -z "${{ github.event.before }}" ] || [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
-              CHANGED=$(git diff-tree --no-commit-id --name-only -r ${{ github.sha }} || true)
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$EVENT_BEFORE" ] || [ "$EVENT_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              CHANGED=$(git diff-tree --no-commit-id --name-only -r "$COMMIT_SHA" || true)
             else
-              CHANGED=$(git diff --name-only ${{ github.event.before }}...${{ github.sha }} || true)
+              CHANGED=$(git diff --name-only "$EVENT_BEFORE"..."$COMMIT_SHA" || true)
             fi
             echo "Changed files:"
             echo "$CHANGED"
@@ -139,13 +145,13 @@ jobs:
           fi
 
           # For pull requests, compare base...head
-          BASE=${{ github.event.pull_request.base.ref }}
-          HEAD=${{ github.event.pull_request.head.ref }}
+          BASE="$PR_BASE_REF"
+          HEAD="$PR_HEAD_REF"
 
           # Ensure base ref is available locally
-          git fetch origin $BASE --depth=1 || true
+          git fetch origin "$BASE" --depth=1 || true
 
-          CHANGED=$(git diff --name-only origin/$BASE...$HEAD || true)
+          CHANGED=$(git diff --name-only "origin/$BASE"..."$HEAD" || true)
           echo "Changed files:"
           echo "$CHANGED"
 
